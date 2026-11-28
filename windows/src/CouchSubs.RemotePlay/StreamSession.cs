@@ -461,7 +461,8 @@ internal sealed class SerialQueue : IDisposable
 }
 
 /// <summary>PS5'e (ikinci hesapla) Remote Play bağlantısı kurar ve görüntüyü kare kare verir.
-/// Ses kapalıdır, kol girdisi gönderilmez. Bağlantı koparsa kendiliğinden yeniden bağlanır.</summary>
+/// Ses normalde kapalıdır. Yalnız COUCHSUBS_AUDIO_PROBE=1 ile test PCM akışı açılır;
+/// kol girdisi gönderilmez. Bağlantı koparsa kendiliğinden yeniden bağlanır.</summary>
 public sealed class StreamSession : IStreamSession
 {
     /// <summary>Saniyede en çok bu kadar kare BGRA'ya çevrilir (Mac'teki gibi).</summary>
@@ -469,6 +470,8 @@ public sealed class StreamSession : IStreamSession
 
     /// <summary>Çözülmüş kare. Oturumun kare iş parçacığında çağrılır; işleyici meşgulken gelen kareler atlanır.</summary>
     public event Action<Frame>? FrameReceived;
+    /// <summary>İsteğe bağlı, yerel PS5 PCM sesi (test modu). Ağ iş parçacığında kısa geri çağrı.</summary>
+    public event Action<GameAudioFrame>? AudioReceived;
     /// <summary>Oturum kuyruğunun iş parçacığında çağrılır.</summary>
     public event Action<SessionState>? StateChanged;
     /// <summary>Oturum kuyruğunun iş parçacığında çağrılır.</summary>
@@ -495,6 +498,8 @@ public sealed class StreamSession : IStreamSession
     /// <summary>PS5 bu hesap için giriş şifresi isterse gönderilecek 4 hane (Ayarlar'da kayıtlıysa).</summary>
     private readonly string? loginPasscode;
     private readonly SerialQueue queue = new("CouchSubs stream session");
+    private readonly bool captureAudio;
+    private readonly GameAudioProbe? audioProbe;
     private readonly FrameDelivery delivery;
     private readonly ReconnectPolicy policy = new();
     /// <summary>Dinlenmedeki PS5 yalnız çeviri başlarken uyandırılır (yalnız kuyrukta).</summary>
@@ -527,6 +532,13 @@ public sealed class StreamSession : IStreamSession
         finder.Changed += moved => ConsoleMoved?.Invoke(moved);
         this.accountId = (byte[])accountId.Clone();
         this.loginPasscode = LoginPasscode.Normalized(loginPasscode);
+        // İsteğe bağlı geliştirici testi; kullanıcı açmadıysa eski, sessiz PS5 akışı değişmez.
+        captureAudio = Environment.GetEnvironmentVariable("COUCHSUBS_AUDIO_PROBE") == "1";
+        if (captureAudio)
+        {
+            audioProbe = new GameAudioProbe();
+            RemotePlayLog.Note("PS5 oyun sesi testi açık: yalnız ilk 10 saniye yerel WAV'a kaydedilecek.");
+        }
         delivery = new FrameDelivery(frame => FrameReceived?.Invoke(frame));
     }
 
@@ -899,14 +911,19 @@ public sealed class StreamSession : IStreamSession
                 var registKey = NativeMethods.Padded(console.RegistKey, 0x10);
                 var morning = NativeMethods.Padded(console.Morning, 0x10);
                 delegate* unmanaged[Cdecl]<byte*, int, int, int, nint, void> frame = &OnFrame;
+                delegate* unmanaged[Cdecl]<short*, nuint, uint, uint, nint, void> audio = &OnAudio;
                 delegate* unmanaged[Cdecl]<int, int, byte*, nint, void> eventCallback = &OnEvent;
                 delegate* unmanaged[Cdecl]<int, byte*, nint, void> log = &OnLog;
                 fixed (byte* key = registKey)
                 fixed (byte* morningPointer = morning)
                 fixed (byte* account = accountId)
-                    box.native = NativeMethods.cs_session_start_ex(console.Host, key, morningPointer, account, MaxFps, videoHeight,
-                                                                   (nint)frame, (nint)eventCallback, (nint)log,
-                                                                   GCHandle.ToIntPtr(box.handle));
+                    box.native = owner.captureAudio
+                        ? NativeMethods.cs_session_start_audio_ex(console.Host, key, morningPointer, account,
+                            MaxFps, videoHeight, (nint)frame, (nint)audio, (nint)eventCallback, (nint)log,
+                            GCHandle.ToIntPtr(box.handle))
+                        : NativeMethods.cs_session_start_ex(console.Host, key, morningPointer, account,
+                            MaxFps, videoHeight, (nint)frame, (nint)eventCallback, (nint)log,
+                            GCHandle.ToIntPtr(box.handle));
             }
             catch (Exception error)
             {
@@ -955,6 +972,23 @@ public sealed class StreamSession : IStreamSession
                 }
             }
             catch (Exception error) { RemotePlayLog.Write(0, $"frame: {error.Message}"); }
+        }
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+        private static unsafe void OnAudio(short* pcm, nuint frameCount, uint channelCount, uint sampleRate, nint user)
+        {
+            try
+            {
+                if (From(user) is not { } box || pcm == null || frameCount == 0 || frameCount > (nuint)8192
+                    || channelCount is < 1 or > 2 || sampleRate is < 8000 or > 48000) return;
+                var bytes = checked((int)frameCount * (int)channelCount * 2);
+                var data = new byte[bytes];
+                Marshal.Copy((nint)pcm, data, 0, bytes);
+                var audio = new GameAudioFrame(data, (int)channelCount, (int)sampleRate);
+                box.owner.audioProbe?.Accept(audio);
+                box.owner.AudioReceived?.Invoke(audio);
+            }
+            catch (Exception error) { RemotePlayLog.Write(0, $"PS5 ses paketi: {error.Message}"); }
         }
 
         [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

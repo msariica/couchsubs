@@ -7,6 +7,7 @@
 #include <chiaki/common.h>
 #include <chiaki/discovery.h>
 #include <chiaki/log.h>
+#include <chiaki/opusdecoder.h>
 #include <chiaki/regist.h>
 #include <chiaki/session.h>
 #include <chiaki/thread.h>
@@ -580,12 +581,35 @@ struct cs_session {
 	ChiakiLog log;
 	cs_log_target log_target;
 	cs_frame_cb frame;
+    cs_audio_cb audio;
+    ChiakiOpusDecoder opus_decoder;
+    uint32_t audio_channels;
+    uint32_t audio_rate;
+    bool audio_decoder_ready;
 	cs_event_cb event;
 	void *user;
 	cs_decoder decoder;
 	cs_throttle throttle;
 	bool decoder_ready;
 };
+
+/* Ağ/Opus iş parçacığı: uzun işlem yapma; C# kısa PCM blokunu kopyalayıp hemen döner. */
+static void cs_audio_settings(uint32_t channels, uint32_t rate, void *user)
+{
+    cs_session *session = user;
+    if(!session) return;
+    session->audio_channels = channels;
+    session->audio_rate = rate;
+}
+
+static void cs_audio_frame(int16_t *pcm, size_t frame_count, void *user)
+{
+    cs_session *session = user;
+    if(!session || !session->audio || !pcm || frame_count == 0 || frame_count > 8192
+       || session->audio_channels == 0 || session->audio_channels > 2
+       || session->audio_rate < 8000 || session->audio_rate > 48000) return;
+    session->audio(pcm, frame_count, session->audio_channels, session->audio_rate, session->user);
+}
 
 static int cs_quit_reason(ChiakiQuitReason reason)
 {
@@ -700,6 +724,14 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 		const uint8_t account_id[8], int max_fps, int video_height,
 		cs_frame_cb frame, cs_event_cb event, cs_log_cb log, void *user)
 {
+    return cs_session_start_audio_ex(host, regist_key, morning, account_id, max_fps, video_height,
+                                     frame, NULL, event, log, user);
+}
+
+CS_API cs_session *cs_session_start_audio_ex(const char *host, const uint8_t regist_key[0x10], const uint8_t morning[0x10],
+        const uint8_t account_id[8], int max_fps, int video_height,
+        cs_frame_cb frame, cs_audio_cb audio, cs_event_cb event, cs_log_cb log, void *user)
+{
 	if(!host || !regist_key || !morning || !account_id)
 		return NULL;
 
@@ -707,6 +739,7 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 	if(!session)
 		return NULL;
 	session->frame = frame;
+    session->audio = audio;
 	session->event = event;
 	session->user = user;
 	session->log_target.cb = log;
@@ -722,6 +755,13 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 	}
 	session->decoder_ready = true;
 
+    if(audio)
+    {
+        chiaki_opus_decoder_init(&session->opus_decoder, &session->log);
+        chiaki_opus_decoder_set_cb(&session->opus_decoder, cs_audio_settings, cs_audio_frame, session);
+        session->audio_decoder_ready = true;
+    }
+
 	ChiakiConnectInfo info;
 	memset(&info, 0, sizeof(info));
 	info.ps5 = true;
@@ -734,7 +774,9 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 	info.video_profile_auto_downgrade = true;
 	info.enable_keyboard = false;
 	info.enable_dualsense = false;
-	info.audio_video_disabled = CHIAKI_AUDIO_DISABLED;
+    /* Ses opt-in ise hiçbir medya türünü kapatma (enum 0 = ses+görüntü açık).
+     * Normal kurulumda eski davranış tamamen korunur. */
+    info.audio_video_disabled = audio ? 0 : CHIAKI_AUDIO_DISABLED;
 	info.auto_regist = false;
 	info.holepunch_session = NULL;
 	info.rudp_sock = NULL;
@@ -746,12 +788,19 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
 		cs_logf(log, user, 0, "Session init failed: %s", chiaki_error_string(err));
+        if(session->audio_decoder_ready) chiaki_opus_decoder_fini(&session->opus_decoder);
 		cs_decoder_fini(&session->decoder);
 		free(session);
 		return NULL;
 	}
 	chiaki_session_set_event_cb(&session->session, cs_session_event, session);
 	chiaki_session_set_video_sample_cb(&session->session, cs_session_video_sample, session);
+    if(session->audio_decoder_ready)
+    {
+        ChiakiAudioSink sink;
+        chiaki_opus_decoder_get_sink(&session->opus_decoder, &sink);
+        chiaki_session_set_audio_sink(&session->session, &sink);
+    }
 	ChiakiCtrlDisplaySink display_sink = { .user = session, .cantdisplay_cb = cs_session_cant_display };
 	chiaki_session_ctrl_set_display_sink(&session->session, &display_sink);
 
@@ -761,6 +810,7 @@ CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_ke
 		/* Başlamamış oturumun beklenecek iş parçacığı yok; yalnız bellek bırakılır. */
 		cs_logf(log, user, 0, "Session start failed: %s", chiaki_error_string(err));
 		chiaki_session_fini(&session->session);
+        if(session->audio_decoder_ready) chiaki_opus_decoder_fini(&session->opus_decoder);
 		cs_decoder_fini(&session->decoder);
 		free(session);
 		return NULL;
@@ -784,6 +834,7 @@ CS_API void cs_session_stop(cs_session *session)
 	chiaki_session_stop(&session->session);
 	chiaki_session_join(&session->session);
 	chiaki_session_fini(&session->session);
+    if(session->audio_decoder_ready) chiaki_opus_decoder_fini(&session->opus_decoder);
 	cs_decoder_fini(&session->decoder);
 	free(session);
 }

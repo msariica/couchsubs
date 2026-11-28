@@ -49,6 +49,23 @@
                         </Border>
                     </c:Unit>
                     <StackPanel x:Name="Voices" />
+                    <!-- Deneysel: kullanıcının oyun sesini Türkçe repliklere benzetme. Sadece Doğal motor. -->
+                    <c:Unit x:Name="VoiceClonePanel" Title="Karaktere özel ses benzetme (deneysel)"
+                            Hint="Karakterin tek başına konuştuğu 4–15 saniyelik WAV kayıt seç. Oyun sesini yasal erişimin içindeki kendi oynanışından al; dosyalar yalnız bilgisayarında kalır.">
+                        <StackPanel>
+                            <ComboBox x:Name="CloneRole" SelectionChanged="OnCloneRoleChanged" Margin="0,0,0,7">
+                                <ComboBoxItem Content="Karakter adı (Jason, Lucia...)" Tag="character" IsSelected="True" />
+                                <ComboBoxItem Content="İsimsiz altyazılar / anlatıcı" Tag="@NARRATOR" />
+                                <ComboBoxItem Content="İkinci konuşmacı (tireli diyalog)" Tag="@PARTNER" />
+                            </ComboBox>
+                            <TextBox x:Name="CloneCharacterName" Text="Jason" ToolTip="Altyazıda görünen karakter adını yaz" Margin="0,0,0,7" />
+                            <Button x:Name="ImportCloneButton" Content="WAV örneği seç ve karaktere ata" HorizontalAlignment="Left"
+                                    Style="{StaticResource PrimaryButton}" Click="OnImportClone" />
+                            <TextBlock Text="Konuşan adı altyazıda yoksa önce anlatıcı ve ikinci konuşmacı rollerine ses ata. Ses benzerliği garantili değildir."
+                                       Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,7,0,8" />
+                            <StackPanel x:Name="ClonedVoiceRows" />
+                        </StackPanel>
+                    </c:Unit>
                     <TextBlock x:Name="Credits" Style="{StaticResource HintText}" />
                 </c:SpacedStack>
                 <TextBlock x:Name="Error" Style="{StaticResource ErrorText}" Visibility="Collapsed" />

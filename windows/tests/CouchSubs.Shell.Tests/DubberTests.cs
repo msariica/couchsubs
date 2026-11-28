@@ -78,6 +78,55 @@ public class DubberTests
     }
 
     [Fact]
+    public async Task NamedCharacterUsesImportedWavAndUnknownCharacterKeepsBuiltInVoice()
+    {
+        var synth = new FakeSynth();
+        var audio = new FakeAudio();
+        using var server = new SubtitleServer(0);
+        var cast = new VoiceCast();
+        var sample = new string('a', 64) + ".wav";
+        cast.AssignClone("LUCIA", sample);
+        var loaded = new List<string>();
+        var dubber = new Dubber(new FakeModel(synth), audio, () => server, () => 8787, action => action())
+        {
+            Cast = cast,
+            Output = DubbingOutput.Computer,
+            ReadCharacterVoice = name => { loaded.Add(name); return [1, 2, 3, 4]; },
+        };
+        dubber.Speak([
+            new SpokenLine("Hello", "Merhaba", "Lucia"),
+            new SpokenLine("Hi", "Selam", "Jason"),
+        ]);
+        await WaitUntil(() => audio.Played == 2);
+        Assert.EndsWith($"/voices/custom/{sample}", synth.Calls[0].Voice.AbsoluteUri);
+        Assert.Contains("/voices/male_", synth.Calls[1].Voice.AbsoluteUri);
+        Assert.Single(loaded);
+        Assert.Equal(sample, loaded[0]);
+        await dubber.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task PreviewOfClonedVoiceAlwaysPlaysOnComputer()
+    {
+        var synth = new FakeSynth();
+        var audio = new FakeAudio();
+        using var server = new SubtitleServer(0);
+        var cast = new VoiceCast();
+        var sample = new string('b', 64) + ".wav";
+        cast.AssignClone("JASON", sample);
+        var dubber = new Dubber(new FakeModel(synth), audio, () => server, () => 8787, action => action())
+        {
+            Cast = cast,
+            Output = DubbingOutput.Tv,
+            ReadCharacterVoice = _ => [1, 2, 3, 4],
+        };
+        dubber.PreviewCharacter("Jason");
+        await WaitUntil(() => audio.Played == 1);
+        Assert.EndsWith($"/voices/custom/{sample}", synth.Calls[0].Voice.AbsoluteUri);
+        await dubber.DisposeAsync();
+    }
+
+    [Fact]
     public async Task OldLinesAreDroppedWhenSpeechFallsBehind()
     {
         var synth = new FakeSynth();

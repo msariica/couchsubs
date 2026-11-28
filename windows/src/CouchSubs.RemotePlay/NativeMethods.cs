@@ -77,6 +77,13 @@ internal static unsafe partial class NativeMethods
     internal static partial nint cs_session_start_ex(string host, byte* registKey, byte* morning, byte* accountId, int maxFps,
                                                      int videoHeight, nint frame, nint eventCallback, nint log, nint user);
 
+    /// <summary>DENEYSEL: ses+görüntü akışı, PCM16 callback. Standart bağlantı bu yolu kullanmaz.</summary>
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial nint cs_session_start_audio_ex(string host, byte* registKey, byte* morning, byte* accountId,
+                                                          int maxFps, int videoHeight, nint frame, nint audio,
+                                                          nint eventCallback, nint log, nint user);
+
     [LibraryImport(Library)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void cs_session_stop(nint session);

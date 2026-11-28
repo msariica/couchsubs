@@ -70,7 +70,7 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
     private const string PreviewText = "Merhaba, oyundaki karakterleri Türkçe seslendireceğim.";
 
     private readonly object gate = new();
-    private readonly Queue<(SpokenLine Line, DubbingVoice? Preview)> queue = new();
+    private readonly Queue<(SpokenLine Line, DubbingVoice? Preview, bool ForceComputer)> queue = new();
     private ISpeechSynthesizer? synthesizer;
     private bool working;
     private int generation;
@@ -79,6 +79,11 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
 
     public VoiceCast Cast { get; set; } = new();
     public DubbingOutput Output { get; set; } = DubbingOutput.Tv;
+    /// <summary>
+    /// Kullanıcının WAV örneklerini güvenli dosya adına göre okur. Null ise hazır altı sese düşülür.
+    /// Hızlı Windows motorunda ses klonlama desteklenmez; bu callback yalnız Doğal motoruna verilir.
+    /// </summary>
+    public Func<string, byte[]?>? ReadCharacterVoice { get; init; }
     /// <summary>Yeni bir karaktere ses verildi; ayarlara kaydedilir (arayüz iş parçacığında).</summary>
     public event Action<VoiceCast>? CastChanged;
     public event Action<string>? Failed;
@@ -106,7 +111,7 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
             // Yeni altyazı geldiyse öncekilerin cümleleri artık geç kalmıştır: bekleyenler atılır, çalan da kesilir.
             // Ses yazının gerisinde kalıp oyunu karıştırmasın; dublaj hep ekrandaki altyazıyı söyler.
             queue.Clear();
-            foreach (var line in lines) queue.Enqueue((line, null));
+            foreach (var line in lines) queue.Enqueue((line, null, false));
             while (queue.Count > Backlog) queue.Dequeue();
             interrupt = working;
             working = true;
@@ -129,7 +134,23 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
         int number;
         lock (gate)
         {
-            queue.Enqueue((new SpokenLine("Listen.", PreviewText), voice));
+            queue.Enqueue((new SpokenLine("Listen.", PreviewText), voice, true));
+            working = true;
+            number = ++generation;
+        }
+        _ = Task.Run(() => RunAsync(number));
+    }
+
+    /// <summary>Kullanıcının yüklediği ses örneğini kısa bir Türkçe cümlede dener; bilgisayardan çalar.</summary>
+    public void PreviewCharacter(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        Stop();
+        PublishVoices();
+        int number;
+        lock (gate)
+        {
+            queue.Enqueue((new SpokenLine("Hello.", "Merhaba, bu benim Türkçe sesim.", name), null, true));
             working = true;
             number = ++generation;
         }
@@ -190,13 +211,15 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
     {
         SpokenLine line;
         DubbingVoice? preview;
+        bool forceComputer;
         lock (gate)
         {
             // Geç başlayan eski döngü yeni altyazının cümlesini alıp atmasın.
             if (queue.Count == 0 || number != generation) return null;
-            (line, preview) = queue.Dequeue();
+            (line, preview, forceComputer) = queue.Dequeue();
         }
         DubbingVoice voice;
+        string? sample = null;
         if (preview is { } chosen)
         {
             voice = chosen;
@@ -208,18 +231,38 @@ public sealed class Dubber(IDubbingModel model, IAudioOutput audio, Func<Subtitl
             lock (gate)
             {
                 voice = Cast.VoiceFor(line, out assigned);
+                if (ReadCharacterVoice is not null
+                    && Cast.ClonedVoices.TryGetValue(Cast.CloneKeyFor(line), out var selected)
+                    && CharacterVoiceSamples.SafeFileName(selected)) sample = selected;
                 if (assigned) copy = Cast.Copy();
             }
             if (copy is not null) post(() => CastChanged?.Invoke(copy));
         }
         var text = SpeechText.Prepare(line.Turkish, SpeechEmotions.Guess(line.English));
-        var url = new Uri($"http://127.0.0.1:{serverPort()}/voices/{voice.FileName()}.wav");
+        var urlPath = $"/voices/{voice.FileName()}.wav";
+        if (sample is not null)
+        {
+            try
+            {
+                var bytes = ReadCharacterVoice?.Invoke(sample);
+                if (bytes is { Length: > 0 })
+                {
+                    urlPath = $"/voices/custom/{sample}";
+                    server().Publish(bytes, urlPath);
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                post(() => Failed?.Invoke($"Karakterin ses dosyası okunamadı: {error.Message}"));
+            }
+        }
+        var url = new Uri($"http://127.0.0.1:{serverPort()}{urlPath}");
         var engine = Synthesizer();
         return Task.Run<(SpeechAudio, bool)?>(async () =>
         {
             try
             {
-                return ((await engine.SynthesizeAsync(text, url)).Tightened(), preview is not null);
+                return ((await engine.SynthesizeAsync(text, url)).Tightened(), preview is not null || forceComputer);
             }
             // Motor ne olursa olsun (pocket-tts, Windows sesi) bir cümlenin hatası dublajı durdurmaz.
             catch (Exception error)

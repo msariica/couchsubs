@@ -88,6 +88,35 @@ public class VoiceCastTests
         Assert.Contains("\"Female3\"", JsonSerializer.Serialize(cast));
     }
 
+    [Fact]
+    public void CharacterCloneAssignmentsSurviveSettingsRoundTrip()
+    {
+        var cast = new VoiceCast();
+        var sample = new string('a', 64) + ".wav";
+        cast.AssignClone("Lucia", sample);
+        cast.AssignClone(VoiceCast.NarratorRole, sample);
+        var restored = JsonSerializer.Deserialize<VoiceCast>(JsonSerializer.Serialize(cast))!;
+        restored.VoiceFor(new SpokenLine("", "", "LUCIA"), out _);
+        Assert.Equal(sample, restored.ClonedVoices[restored.CloneKeyFor(new SpokenLine("", "", "Lucia"))]);
+        restored.VoiceFor(new SpokenLine("", ""), out _);
+        Assert.Equal(VoiceCast.NarratorRole, restored.CloneKeyFor(new SpokenLine("", "")));
+        restored.UnassignClone("Lucia");
+        Assert.True(cast.ClonedVoices.ContainsKey("LUCIA"));
+        Assert.False(restored.ClonedVoices.ContainsKey("LUCIA"));
+    }
+
+    [Fact]
+    public void UnnamedAlternatingTurnsMayUseSeparateVoiceSamples()
+    {
+        var cast = new VoiceCast();
+        cast.VoiceFor(new SpokenLine("Hello", "Selam"), out _);
+        Assert.Equal(VoiceCast.NarratorRole, cast.CloneKeyFor(new SpokenLine("", "")));
+        cast.VoiceFor(new SpokenLine("Hello", "Selam", NewTurn: true), out _);
+        Assert.Equal(VoiceCast.PartnerRole, cast.CloneKeyFor(new SpokenLine("", "")));
+        cast.VoiceFor(new SpokenLine("Hi", "Merhaba", NewTurn: true), out _);
+        Assert.Equal(VoiceCast.NarratorRole, cast.CloneKeyFor(new SpokenLine("", "")));
+    }
+
     // Ortak deneme dosyası core/Tests/CouchSubsCoreTests/Fixtures/voice-cast.json (Mac DubbingTests.swift ve Android
     // DubbingTest.kt aynı dosyayı okur).
     private static JsonDocument Vectors() => JsonDocument.Parse(File.ReadAllText(PackFixtures.Path("voice-cast.json")));

@@ -50,9 +50,42 @@
   #status.live .dot { background: #34c759; }
   #status.lost .dot { background: #ff453a; }
   #status.quiet { opacity: 0; transition: opacity 0.6s; }
+  /* Telefonun yanına koyulup oynanırken ayarlar tek dokunuşla açılabilir. */
+  #settings-toggle {
+    position: absolute; top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right)); z-index: 3;
+  }
+  .control-button {
+    min-width: 44px; min-height: 44px; padding: 8px 12px;
+    color: #fff; background: rgba(39, 39, 42, 0.96);
+    border: 1px solid #71717a; border-radius: 12px;
+    font: 600 17px -apple-system, "Segoe UI", sans-serif;
+    touch-action: manipulation;
+  }
+  .control-button:focus-visible { outline: 2px solid #facc15; outline-offset: 2px; }
+  #settings-panel {
+    position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+    right: max(12px, env(safe-area-inset-right)); z-index: 3;
+    padding: 12px; gap: 10px; display: flex; align-items: center;
+    background: rgba(15, 15, 17, 0.97); border: 1px solid #52525b;
+    border-radius: 16px; box-shadow: 0 8px 28px #0009;
+  }
+  #settings-panel[hidden] { display: none; }
+  #font-value { font-size: 14px; min-width: 48px; text-align: center; }
+  #previous-toggle[aria-pressed="false"] { color: #a1a1aa; }
+  @media (max-width: 350px) {
+    #settings-panel { flex-wrap: wrap; justify-content: center; max-width: 260px; }
+  }
 </style>
 </head>
 <body>
+<button id="settings-toggle" class="control-button" type="button" aria-label="Altyazı ayarları" aria-expanded="false" aria-controls="settings-panel">⚙</button>
+<div id="settings-panel" hidden aria-label="Telefon altyazı ayarları">
+  <button id="font-smaller" class="control-button" type="button" aria-label="Yazıyı küçült">A−</button>
+  <span id="font-value" aria-live="polite">100%</span>
+  <button id="font-larger" class="control-button" type="button" aria-label="Yazıyı büyüt">A+</button>
+  <button id="previous-toggle" class="control-button" type="button" aria-pressed="true" aria-label="Önceki repliği göster veya gizle">Önceki</button>
+</div>
 <div id="stage"><div id="previous"></div><div id="line"></div></div>
 <div id="status"><span class="dot"></span><span id="status-text"></span></div>
 <script>
@@ -75,6 +108,52 @@
   var quietTimer = null;
   var current = '';
   var color = '#ffffff';
+  var fontScale = 1;
+  var showPrevious = true;
+  // Yalnız görüntüleme tercihleri kaydedilir; replikler ve erişim anahtarı saklanmaz.
+  try {
+    var saved = JSON.parse(localStorage.getItem('couchsubs-second-screen') || '{}');
+    if (typeof saved.fontScale === 'number' && isFinite(saved.fontScale))
+      fontScale = Math.max(0.75, Math.min(1.5, saved.fontScale));
+    if (typeof saved.showPrevious === 'boolean') showPrevious = saved.showPrevious;
+  } catch (err) {}
+
+  function savePreferences() {
+    try { localStorage.setItem('couchsubs-second-screen', JSON.stringify({ fontScale: fontScale, showPrevious: showPrevious })); }
+    catch (err) {}
+  }
+
+  function refreshPreferences() {
+    document.getElementById('font-value').textContent = Math.round(fontScale * 100) + '%';
+    document.getElementById('previous-toggle').setAttribute('aria-pressed', String(showPrevious));
+    previous.style.display = showPrevious ? '' : 'none';
+    if (current) fit(line, 2);
+  }
+
+  function settingsClick(id, action) {
+    document.getElementById(id).addEventListener('click', function (event) {
+      event.stopPropagation(); // Tam ekran aç/kapat dokunuşu sanılmasın.
+      action();
+    });
+  }
+  settingsClick('settings-toggle', function () {
+    var panel = document.getElementById('settings-panel');
+    panel.hidden = !panel.hidden;
+    document.getElementById('settings-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  settingsClick('font-smaller', function () {
+    fontScale = Math.max(0.75, Math.round((fontScale - 0.1) * 100) / 100);
+    savePreferences(); refreshPreferences();
+  });
+  settingsClick('font-larger', function () {
+    fontScale = Math.min(1.5, Math.round((fontScale + 0.1) * 100) / 100);
+    savePreferences(); refreshPreferences();
+  });
+  settingsClick('previous-toggle', function () {
+    showPrevious = !showPrevious;
+    savePreferences(); refreshPreferences();
+  });
+  refreshPreferences();
 
   function setStatus(state) {
     status.className = state;
@@ -141,7 +220,7 @@
   function fit(el, maxLines) {
     var width = stage.clientWidth - 40;
     var height = stage.clientHeight;
-    var size = Math.max(24, Math.min(width / 9, height / 3.2));
+    var size = Math.max(24, Math.min(width / 9, height / 3.2)) * fontScale;
     var floor = 18;
     el.style.fontSize = size + 'px';
     for (var i = 0; i < 40 && size > floor; i++) {

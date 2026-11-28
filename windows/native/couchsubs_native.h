@@ -69,6 +69,11 @@ CS_API int cs_register(const char *host, const uint8_t account_id[8], uint32_t p
 /* Çözülmüş kare: BGRA, satır başına stride bayt. Bellek yalnız geri çağrı süresince geçerlidir. */
 typedef void (*cs_frame_cb)(const uint8_t *bgra, int width, int height, int stride, void *user);
 
+/* İsteğe bağlı PS5 sesi (Opus çözülmüş interleaved PCM16); örnek yalnız geri çağrı süresince geçerlidir.
+ * frame_count kanal başına örnek sayısıdır, channels tipik olarak 2, sample_rate tipik olarak 48000.
+ * Varsayılan cs_session_start_ex sesi kapalı tutar; yalnız özel opt-in giriş noktası bu geri çağrıyı açar. */
+typedef void (*cs_audio_cb)(const int16_t *pcm, size_t frame_count, uint32_t channels, uint32_t sample_rate, void *user);
+
 /* Oturum olayları. */
 enum {
     CS_EVENT_CONNECTED = 0,
@@ -101,6 +106,12 @@ CS_API cs_session *cs_session_start(const char *host, const uint8_t regist_key[0
 CS_API cs_session *cs_session_start_ex(const char *host, const uint8_t regist_key[0x10], const uint8_t morning[0x10],
                                        const uint8_t account_id[8], int max_fps, int video_height,
                                        cs_frame_cb frame, cs_event_cb event, cs_log_cb log, void *user);
+
+/* DENEYSEL: sesli PS5 akışı ve çözülmüş PCM geri çağrısı. Eski API'nin ABI'si değişmez; bunu yalnız açık
+ * kullanıcı tanı/denemesi çağırır. Hoparlörden ses çalmaz, hiçbir ses dosyasını kendi başına kaydetmez. */
+CS_API cs_session *cs_session_start_audio_ex(const char *host, const uint8_t regist_key[0x10], const uint8_t morning[0x10],
+                                             const uint8_t account_id[8], int max_fps, int video_height,
+                                             cs_frame_cb frame, cs_audio_cb audio, cs_event_cb event, cs_log_cb log, void *user);
 
 /* PS5'in istediği giriş şifresini (ASCII rakamlar) gönderir. Olay geri çağrısı içinden çağrılmamalı (libchiaki olayı
  * kilit tutarken verir). Dönüş: 0 başarı. */

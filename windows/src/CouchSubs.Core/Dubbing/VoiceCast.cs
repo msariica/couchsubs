@@ -44,11 +44,20 @@ public static class DubbingVoices
 /// </summary>
 public sealed class VoiceCast : IJsonOnDeserialized
 {
+    /// <summary>Konuşmacı etiketi bulunmadığında kullanılan iki rol. Kullanıcının seçtiği WAV'larla sesleri taklit edilebilir.</summary>
+    public const string NarratorRole = "@NARRATOR";
+    public const string PartnerRole = "@PARTNER";
+
     /// <summary>Kaydın kural sürümü. Daha eski kayıtta yanlış cinsiyetle verilmiş sesler bir kez düzeltilir.</summary>
     public const int CurrentRules = 2;
 
     /// <summary>Adın büyük harfli biçimi → ses. Ayarlardan değiştirilebilir.</summary>
     public Dictionary<string, DubbingVoice> Assignments { get; init; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Karakter adı/rol → kullanıcı örnek dosyasının SHA-256 tabanlı adı. WAV içeriği JSON'a gömülmez;
+    /// %LOCALAPPDATA%/CouchSubs/character-voices altında ayrı, kalıcı dosyada tutulur.
+    /// </summary>
+    public Dictionary<string, string> ClonedVoices { get; init; } = new(StringComparer.Ordinal);
     public DubbingVoice Narrator { get; set; } = DubbingVoice.Male1;
     /// <summary>Tireli konuşmada sıradaki kişinin sesi.</summary>
     public DubbingVoice Partner { get; set; } = DubbingVoice.Male2;
@@ -93,6 +102,17 @@ public sealed class VoiceCast : IJsonOnDeserialized
 
     public void Assign(DubbingVoice voice, string name) => Assignments[Key(name)] = voice;
 
+    /// <summary>Oyuncunun ses örneğini kalıcı bir karaktere veya etiketsiz konuşma rolüne atar.</summary>
+    public void AssignClone(string name, string sampleFile) => ClonedVoices[Key(name)] = sampleFile;
+
+    /// <summary>Eşlemeyi kaldırır. Kaynak WAV dosyası silinmez; kullanıcının kaydı korunur.</summary>
+    public void UnassignClone(string name) => ClonedVoices.Remove(Key(name));
+
+    /// <summary>VoiceFor çağrısından sonra alınmalı: etiketsiz konuşmada mevcut narrator/partner rolünü seçer.</summary>
+    public string CloneKeyFor(SpokenLine line) => line.Speaker is { } speaker
+        ? Key(speaker)
+        : _lastWasPartner ? PartnerRole : NarratorRole;
+
     /// <summary>
     /// "Tanınmayan karakterlerin sesi". Anlatıcı ve tireli konuşmanın ikinci sesi de bu cinsiyette değilse o cinsiyetin
     /// seslerine geçer (adı yazmayan satırın kim olduğu da bilinmez). Atanmış karakterlerin sesi değişmez.
@@ -108,6 +128,7 @@ public sealed class VoiceCast : IJsonOnDeserialized
     public VoiceCast Copy() => new()
     {
         Assignments = new Dictionary<string, DubbingVoice>(Assignments, StringComparer.Ordinal),
+        ClonedVoices = new Dictionary<string, string>(ClonedVoices, StringComparer.Ordinal),
         Narrator = Narrator,
         Partner = Partner,
         UnknownGender = UnknownGender,

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using System.ComponentModel;
+using System.IO;
 using CouchSubs.App.Theme;
+using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
 using CouchSubs.Core;
@@ -90,10 +92,78 @@ public partial class DubbingCard : UserControl
             .Replace("%lld", ((int)(controller.DubbingProgress * 100)).ToString()).Replace("%%", "%");
         (settings.Output == DubbingOutput.Tv ? OnTv : OnComputer).IsChecked = true;
         (settings.Cast.UnknownGender == VoiceGender.Female ? UnknownFemale : UnknownMale).IsChecked = true;
+        VoiceClonePanel.Visibility = !fast && controller.DubbingInstalled ? Visibility.Visible : Visibility.Collapsed;
         Error.Text = controller.DubbingError ?? "";
         Error.Visibility = controller.DubbingError is null ? Visibility.Collapsed : Visibility.Visible;
         BuildVoices(settings.Cast);
+        BuildClonedVoices(settings.Cast);
         loading = false;
+    }
+
+    private void BuildClonedVoices(VoiceCast cast)
+    {
+        ClonedVoiceRows.Children.Clear();
+        foreach (var name in cast.ClonedVoices.Keys.Order(StringComparer.Ordinal))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = Sp.T("0", "xs", "0", "0") };
+            var description = name switch
+            {
+                VoiceCast.NarratorRole => "İsimsiz altyazılar",
+                VoiceCast.PartnerRole => "İkinci konuşmacı",
+                _ => name,
+            };
+            row.Children.Add(new TextBlock
+            {
+                Text = description, Width = 145, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var listen = new Button { Content = "Dinle", Margin = Sp.T("0", "0", "xs", "0") };
+            listen.Click += async (_, _) =>
+            {
+                if (controller is not null) await controller.PreviewCharacterVoiceAsync(name);
+            };
+            row.Children.Add(listen);
+            var remove = new Button { Content = "Eşlemeyi kaldır" };
+            remove.Click += (_, _) => controller?.RemoveCharacterVoice(name);
+            row.Children.Add(remove);
+            ClonedVoiceRows.Children.Add(row);
+        }
+    }
+
+    private void OnCloneRoleChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CloneCharacterName is null || CloneRole?.SelectedItem is not ComboBoxItem { Tag: string role }) return;
+        CloneCharacterName.IsEnabled = role == "character";
+    }
+
+    private void OnImportClone(object sender, RoutedEventArgs e)
+    {
+        if (controller is null || CloneRole.SelectedItem is not ComboBoxItem { Tag: string role }) return;
+        var name = role == "character" ? CloneCharacterName.Text.Trim() : role;
+        if (name.Length is < 1 or > 64)
+        {
+            Error.Text = "Önce 1–64 karakterlik konuşmacı adı gir.";
+            Error.Visibility = Visibility.Visible;
+            return;
+        }
+        var picker = new OpenFileDialog
+        {
+            Title = $"{name} için oyun sesi seç (4–15 saniye)",
+            Filter = "WAV ses dosyaları (*.wav)|*.wav",
+            CheckFileExists = true,
+            Multiselect = false,
+        };
+        if (picker.ShowDialog() != true) return;
+        try
+        {
+            controller.ImportCharacterVoice(name, picker.FileName);
+            Error.Visibility = Visibility.Collapsed;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Error.Text = error.Message;
+            Error.Visibility = Visibility.Visible;
+        }
     }
 
     private void BuildVoices(VoiceCast cast)

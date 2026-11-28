@@ -1022,6 +1022,14 @@ public sealed class SubtitleServer(int port = 8787, TimeSpan? pingInterval = nul
             if (status != 200) { await RespondAndClose(tcp, status == 403 ? "403 Forbidden" : "401 Unauthorized", cors: status == 403 ? "" : cors); return; }
             var method = request.Method;
             var path = request.Path;
+            // Kullanıcının ses klonlama için seçtiği özel WAV örneklerini LAN'daki TV ve cihazlara servis etme.
+            // pocket-tts aynı bilgisayardan 127.0.0.1 ile alır; genel ses/altyazı yolları etkilenmez.
+            if (path.StartsWith("/voices/custom/", StringComparison.Ordinal)
+                && tcp.Client.RemoteEndPoint is IPEndPoint voicePeer && !IPAddress.IsLoopback(voicePeer.Address))
+            {
+                await RespondAndClose(tcp, "403 Forbidden");
+                return;
+            }
             if (path == "/pair")
             {
                 if (method == "POST")

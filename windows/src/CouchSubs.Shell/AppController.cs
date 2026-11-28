@@ -5054,6 +5054,38 @@ public sealed class AppController : INotifyPropertyChanged, IDisposable
         Settings = settings with { Dubbing = settings.Dubbing with { Cast = cast } };
     }
 
+    /// <summary>
+    /// Kullanıcının seçtiği kısa oyun sesini belirli bir karaktere (Jason/Lucia) veya anlatıcı/ikinci konuşmacı
+    /// rolüne bağlar. Kayıt bilgisayarda tutulur; bulut servisine veya Ollama'ya gönderilmez.
+    /// </summary>
+    public void ImportCharacterVoice(string name, string sourceWav)
+    {
+        name = name.Trim();
+        if (name.Length is < 1 or > 64 || name.Any(char.IsControl))
+            throw new ArgumentException("Karakter adı 1–64 karakter arasında olmalı.");
+        var filename = CharacterVoiceSamples.Default.Import(sourceWav);
+        var cast = settings.Dubbing.Cast.Copy();
+        cast.AssignClone(name, filename);
+        Settings = settings with { Dubbing = settings.Dubbing with { Cast = cast } };
+    }
+
+    /// <summary>Ses eşlemesini kaldırır; kullanıcının WAV kaydı silinmez.</summary>
+    public void RemoveCharacterVoice(string name)
+    {
+        var cast = settings.Dubbing.Cast.Copy();
+        cast.UnassignClone(name);
+        Settings = settings with { Dubbing = settings.Dubbing with { Cast = cast } };
+    }
+
+    /// <summary>Karaktere verilen sesi Türkçe bir cümle ile bilgisayardan dinletir.</summary>
+    public async Task PreviewCharacterVoiceAsync(string name)
+    {
+        if (!DubbingInstalled || settings.Dubbing.Engine == DubbingEngine.Fast) return;
+        DubbingError = null;
+        try { await StartServerAsync(); } catch (SocketException) { return; }
+        MakeDubber()?.PreviewCharacter(name);
+    }
+
     private Dubber? MakeDubber()
     {
         if (dubber is not null) return dubber;
@@ -5062,6 +5094,8 @@ public sealed class AppController : INotifyPropertyChanged, IDisposable
         {
             Cast = settings.Dubbing.Cast.Copy(),
             Output = settings.Dubbing.Output,
+            ReadCharacterVoice = settings.Dubbing.Engine == DubbingEngine.Natural
+                ? CharacterVoiceSamples.Default.Read : null,
         };
         made.CastChanged += cast => Settings = settings with { Dubbing = settings.Dubbing with { Cast = cast } };
         made.Failed += message => DubbingError = message;
