@@ -97,6 +97,9 @@ CouchSubs, Copyright (C) 2026 Sinan Yorulmaz. These adaptations are licensed und
 | Python 3.12 embedded runtime | Python Software Foundation License | https://www.python.org/downloads/release/python-31210/ |
 | NumPy (CTranslate2 wheel dependency) | BSD-3-Clause | https://github.com/numpy/numpy |
 | PyYAML (CTranslate2 wheel dependency) | MIT | https://github.com/yaml/pyyaml |
+| sherpa-onnx 2.0.3 (Windows experimental local speaker ID, Python wheel) | Apache-2.0 | https://github.com/k2-fsa/sherpa-onnx |
+| Silero VAD (speech activity model, `silero_vad.onnx`) | MIT (Silero), ONNX distributed by sherpa-onnx | https://github.com/snakers4/silero-vad |
+| 3D-Speaker CAM++ zh/en (`3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx`) | Apache-2.0, 3D-Speaker / ModelScope | https://github.com/modelscope/3D-Speaker |
 | Microsoft.ML.Tokenizers | MIT | https://github.com/dotnet/machinelearning |
 | System.Security.Cryptography.ProtectedData | MIT | https://github.com/dotnet/runtime |
 | Microsoft WebView2 SDK | BSD-3-Clause | https://www.nuget.org/packages/Microsoft.Web.WebView2 |

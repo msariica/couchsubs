@@ -31,21 +31,30 @@ PS5'in kendi oynanış kaydından, mümkünse **başka kimsenin konuşmadığı,
 3. CouchSubs'ın mevcut **Pocket TTS Turkish** motoruna Türkçe metinle beraber karaktere ait yerel WAV örneğinin adresini verir.
 4. Doğal ses motoru Türkçe ses dosyasını üretir; PC/TV ses çıkışı mevcut ayarlardaki gibi çalışır. Oyundan gelen ses ile dublaj arasında gecikme olabilir.
 
-**Önemli:** Bu aşamada konuşan kişiyi **oyun sesinden otomatik tanıyan** bir yazılım henüz eklenmedi. Sahnede altyazıdaki isim yoksa konuşmacı kesin olarak belirlenemez. Doğrudan PS5 bağlantısında sesi test etmek için ayrıca opt-in Opus/PCM ses alma prototipi hazırlandı; ayrıntılar: [`PS5_SES_YAKALAMA_TR.md`](PS5_SES_YAKALAMA_TR.md). Gerçek ses doğrulaması ve karakter eşleme hâlâ yapılacak.
+**Önemli:** Aşağıdaki yeni otomatik tanıma denemesi, oyunun sesinden konuşmacı profili oluşturur; ancak henüz OCR altyazılarıyla güvenilir biçimde zaman eşleştirip **Türkçe dublajda otomatik olarak kullanmaz**. Dublaj kısmında yukarıdaki manuel eşleme/hazır sesler mevcut davranışını korur. Araç hiçbir karakteri yanlışlıkla Jason sanıp herkesi onun sesiyle okutmasın diye bu adım ayrı tutuldu.
 
-## Sonraki aşama: Otomatik konuşmacı tanıma
+## Yeni: PS5'ten otomatik konuşmacı profili toplama (deneysel)
 
-- PS5 oyun sesinin PC'ye aktarılması (uygun Remote Play ses akışı veya bilgisayar ses girişi).
-- İngilizce konuşma ile müzik/efektleri ayırma; konuşan değişimini ve ses kimliğini çıkarma.
-- Önceden tanıtılmış karakterlerin örnekleriyle benzerlik eşleme (belirsiz konuşmaları yanlış karaktere zorlamama).
-- Algılanan konuşmacıyı yeni Türkçe altyazıyla zaman eşleme.
-- Ses üretme süresi dolduğunda eski repliği atıp canlı altyazıya yetişme.
+1. GitHub Actions'ın **yeşil** biten `windows` çalışmasındaki `couchsubs-windows` ZIP'ini aç.
+2. ZIP içindeki `GTA6-Otomatik-Ses.cmd` dosyasına **çift tıkla** (uygulama içindeki `CouchSubs.exe` kendiliğinden açılır). Programı eski `CouchSubs.exe` kısayolundan açarsan otomatik mod **kapalı** kalır.
+3. PS5 bağlantısını ve CouchSubs'ın çevirisini normal şekilde başlat, oyunda **birkaç farklı kişinin konuştuğu bir sahneye** ilerle. İlk 10 saniyede konuşma olmazsa sorun değil: otomatik mod oyun boyunca dinler. Manuel WAV yüklemeye gerek yoktur.
+4. En az yaklaşık **4 saniyelik konuşma** biriktirilebilen kişi için `%LOCALAPPDATA%\CouchSubs\character-voices` klasöründe kısa `.wav` sesi üretilir. `auto-speakers.json` dosyasında `AUTO_001`, `AUTO_002` gibi etiketler ve karşılarındaki WAV dosyası görünür. Bunlar Jason/Lucia adı değil, **oyunun sesinden çıkarılan geçici konuşmacı kimlikleridir**.
+
+Otomatik mod, yerel CPU üzerinde **Silero VAD** ile konuşmayı arar, **Sherpa-ONNX CAM++** ile ses benzerliğini karşılaştırır ve aynı sesi tekrar duyunca aynı `AUTO_xxx` etiketini kullanmaya çalışır. Çalışma zamanı, Python 3.12 ve iki model Windows ZIP'inin içinde gelir; ayrıca kurulum veya hesap gerektirmez. Modellerin ve Python tekerleğinin SHA-256 özeti derleme sırasında doğrulanır. İlk kayıtlar tek tek değil, ses algılandıkça otomatik oluşur. En fazla 48 otomatik konuşmacı profili tutulur; oyun sesinin tamamı kaydedilmez veya internete gönderilmez.
+
+**Sınırlar:** Silero VAD konuşma olmayan müzik efektlerini bazen konuşma zannedebilir; üst üste konuşmalar ayırt edilemeyebilir. Ses profillerinde arka plan müziği kalabilir. `AUTO_001` gerçek karakter adı demek değildir. İlk hedef, ses yakalama ve konuşmacı ayrımının sahada çalışıp çalışmadığını test etmektir. Onaylanırsa bir sonraki sürümde **ses–altyazı zaman eşleştirmesi ve otomatik Türkçe dublaj** bağlanacaktır.
+
+### Sıradaki teknik adımlar
+
+- Karakter adı görünmeden, ses profillerini İngilizce repliğin zaman damgasıyla ve Türkçe çeviriyle eşlemek.
+- Algılanan konuşmacıdan alınan örneği Pocket TTS'ye otomatik iletmek ve gecikmeyi düşürmek.
+- Müziği/efektleri daha iyi ayırmak, konuşma güven skorlarını eklemek; kalabalık sahnelerde sesleri karıştırmamak.
 
 RTX 3050 8 GB üzerinde Qwen zaten GPU'yu kullandığından, ilk sürümün Pocket TTS'ini **CPU'da** çalıştırmak amaçlanmıştır. Otomatik ses tanıma ve ileri düzey ses taklidinde işlem yükü/gecikme ölçülmeli.
 
 ## Geliştirme / derleme notu
 
-Bu ZIP **Windows `.exe` içermez; kaynak kodu paketidir.** Linux ortamında .NET 10 / WPF derlemesi yapılamadığı için uygulama Windows üzerinde henüz test edilmemiştir. Mevcut çalışan CouchSubs sürümünün üzerine `.cs` dosyalarını kopyalama: önce ayrı bir dizinde derle ve test et.
+Bu kaynak ZIP **Windows `.exe` içermez**. Kullanıcının GitHub Actions `windows` iş akışı, gerekli Windows `.exe` dosyalarını üretir. Bu çalışma ortamında .NET 10 / WPF derleyicisi olmadığı için *yeni otomatik modun tamamını gerçek PS5 sesiyle Windows üzerinde henüz çalıştırıp doğrulayamadık*; Python'un saf birim/PCM testleri geçti. İş akışı artık derlemeye ek olarak gerçek Sherpa modellerini de yükleyip dener ve hata varsa kırmızı olur. Mevcut çalışan CouchSubs sürümünün üzerine yalnız `.cs` dosyalarını kopyalama: GitHub'da ayrı bir yeni derleme al.
 
 Windows 11'de **.NET 10 SDK** ve projenin resmi Windows derleme bağımlılıkları kurulduğunda, depo kök dizininde:
 

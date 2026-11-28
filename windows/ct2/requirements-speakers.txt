@@ -1,0 +1,2 @@
+# Windows Python 3.12 x64; PyPI 2.0.3 wheel'in SHA-256 özeti.
+sherpa-onnx==2.0.3 --hash=sha256:3bb7862b9e02c78deda2d201d56e1dacc203a1519d4b800782a471e1f0a9a18e

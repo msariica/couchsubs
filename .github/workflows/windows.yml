@@ -290,8 +290,46 @@ jobs:
           python -m pip install --disable-pip-version-check --no-deps --require-hashes --only-binary=:all: `
             --python-version 3.12 --platform win_amd64 --implementation cp `
             --target (Join-Path $runtime 'Lib\site-packages') -r windows/ct2/requirements.txt
+          # VAD + konuşmacı tanıma: Sherpa-ONNX'in doğrulanmış Windows x64 wheel'i.
+          python -m pip install --disable-pip-version-check --no-deps --require-hashes --only-binary=:all: `
+            --python-version 3.12 --platform win_amd64 --implementation cp `
+            --target (Join-Path $runtime 'Lib\site-packages') -r windows/ct2/requirements-speakers.txt
           Copy-Item windows/ct2/worker.py (Join-Path $runtime 'worker.py')
+          Copy-Item windows/ct2/auto_speakers.py (Join-Path $runtime 'auto_speakers.py')
           & (Join-Path $runtime 'python.exe') -c 'import ctranslate2; print("CTranslate2", ctranslate2.__version__)'
+          & (Join-Path $runtime 'python.exe') -c 'import sherpa_onnx; print("Sherpa-ONNX hazır")'
+          if ($LASTEXITCODE -ne 0) { throw 'Sherpa-ONNX açılamadı' }
+          & (Join-Path $runtime 'python.exe') (Join-Path $runtime 'auto_speakers.py') --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Otomatik konuşmacı öz testi başarısız' }
+
+      # Model dosyalarının özeti sabittir: GitHub/CDN geçersiz ya da değişmiş içerik sunarsa paket üretilmez.
+      - name: Yerel otomatik konuşmacı modelleri
+        shell: pwsh
+        run: |
+          $models = 'publish/CouchSubs/speaker-models'
+          New-Item -ItemType Directory -Force $models | Out-Null
+          $base = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+          $assets = @(
+            @('asr-models', 'silero_vad.onnx', '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6'),
+            @('speaker-recongition-models', '3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx', 'aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2')
+          )
+          foreach ($asset in $assets) {
+            $output = Join-Path $models $asset[1]
+            Invoke-WebRequest "$base/$($asset[0])/$($asset[1])" -OutFile $output -MaximumRetryCount 3 -RetryIntervalSec 5
+            $actual = (Get-FileHash -Algorithm SHA256 $output).Hash.ToLowerInvariant()
+            if ($actual -ne $asset[2]) { throw "$($asset[1]) SHA-256 hatası: $actual" }
+            Write-Host "$($asset[1]): $((Get-Item $output).Length) byte, doğrulandı"
+          }
+          # İndirmek yetmez: yayınlanacak gömülü Python, iki modeli gerçekten açabilmeli.
+          & publish/CouchSubs/ct2/python.exe publish/CouchSubs/ct2/auto_speakers.py `
+            --vad "$models/silero_vad.onnx" `
+            --embedding "$models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx" `
+            --voices "$env:RUNNER_TEMP/couchsubs-speaker-check" --check-models
+          if ($LASTEXITCODE -ne 0) { throw 'Konuşmacı modelleri Windows çalışma zamanında açılamadı' }
+
+      - name: Tek tık otomatik ses başlatıcısı
+        shell: pwsh
+        run: Copy-Item windows/auto-speakers/GTA6-Otomatik-Ses.cmd publish/CouchSubs/GTA6-Otomatik-Ses.cmd
 
       # CTranslate2'nin yerel uzantısı Visual C++ çalışma zamanına bağlı. Microsoft'un belgelediği uygulama
       # yanı dağıtımla Visual Studio'nun redist klasöründeki DLL'ler exe'nin yanına konur; .exe klasörü DLL aramasında
@@ -323,7 +361,8 @@ jobs:
         shell: pwsh
         run: |
           $dir = Resolve-Path publish/CouchSubs
-          foreach ($f in "ct2/python.exe", "ct2/python312.dll", "ct2/worker.py",
+          foreach ($f in "ct2/python.exe", "ct2/python312.dll", "ct2/worker.py", "ct2/auto_speakers.py",
+                         "speaker-models/silero_vad.onnx", "speaker-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
                          "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll") {
             if (-not (Test-Path (Join-Path $dir $f))) { throw "$f yayın klasöründe yok" }
           }

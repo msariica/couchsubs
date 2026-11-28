@@ -461,7 +461,8 @@ internal sealed class SerialQueue : IDisposable
 }
 
 /// <summary>PS5'e (ikinci hesapla) Remote Play bağlantısı kurar ve görüntüyü kare kare verir.
-/// Ses normalde kapalıdır. Yalnız COUCHSUBS_AUDIO_PROBE=1 ile test PCM akışı açılır;
+/// Ses normalde kapalıdır. COUCHSUBS_AUDIO_PROBE=1 ile test PCM akışı,
+/// COUCHSUBS_AUTO_SPEAKERS=1 ile yerel konuşmacı tanıma açılır;
 /// kol girdisi gönderilmez. Bağlantı koparsa kendiliğinden yeniden bağlanır.</summary>
 public sealed class StreamSession : IStreamSession
 {
@@ -500,6 +501,7 @@ public sealed class StreamSession : IStreamSession
     private readonly SerialQueue queue = new("CouchSubs stream session");
     private readonly bool captureAudio;
     private readonly GameAudioProbe? audioProbe;
+    private readonly AutomaticSpeakerCapture? autoSpeakers;
     private readonly FrameDelivery delivery;
     private readonly ReconnectPolicy policy = new();
     /// <summary>Dinlenmedeki PS5 yalnız çeviri başlarken uyandırılır (yalnız kuyrukta).</summary>
@@ -533,8 +535,11 @@ public sealed class StreamSession : IStreamSession
         this.accountId = (byte[])accountId.Clone();
         this.loginPasscode = LoginPasscode.Normalized(loginPasscode);
         // İsteğe bağlı geliştirici testi; kullanıcı açmadıysa eski, sessiz PS5 akışı değişmez.
-        captureAudio = Environment.GetEnvironmentVariable("COUCHSUBS_AUDIO_PROBE") == "1";
-        if (captureAudio)
+        var diagnosticAudio = Environment.GetEnvironmentVariable("COUCHSUBS_AUDIO_PROBE") == "1";
+        var automaticSpeakers = Environment.GetEnvironmentVariable("COUCHSUBS_AUTO_SPEAKERS") == "1";
+        autoSpeakers = automaticSpeakers ? new AutomaticSpeakerCapture() : null;
+        captureAudio = diagnosticAudio || (autoSpeakers?.IsReady ?? false);
+        if (diagnosticAudio)
         {
             audioProbe = new GameAudioProbe();
             RemotePlayLog.Note("PS5 oyun sesi testi açık: yalnız ilk 10 saniye yerel WAV'a kaydedilecek.");
@@ -590,6 +595,7 @@ public sealed class StreamSession : IStreamSession
         {
             queue.Dispose();
             delivery.Dispose();
+            autoSpeakers?.Dispose();
         });
     }
 
@@ -986,6 +992,7 @@ public sealed class StreamSession : IStreamSession
                 Marshal.Copy((nint)pcm, data, 0, bytes);
                 var audio = new GameAudioFrame(data, (int)channelCount, (int)sampleRate);
                 box.owner.audioProbe?.Accept(audio);
+                box.owner.autoSpeakers?.Accept(audio);
                 box.owner.AudioReceived?.Invoke(audio);
             }
             catch (Exception error) { RemotePlayLog.Write(0, $"PS5 ses paketi: {error.Message}"); }
